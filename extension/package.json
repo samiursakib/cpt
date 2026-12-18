@@ -1,0 +1,75 @@
+{
+  "name": "cpt",
+  "publisher": "local",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "cpt.run",
+        "title": "CPT: Run Solution"
+      },
+      {
+        "command": "cpt.layout",
+        "title": "CPT: Open Problem Layout"
+      },
+      {
+        "command": "cpt.showDiagnostics",
+        "title": "CPT: Show Diagnostics"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+enter",
+        "command": "cpt.run",
+        "when": "editorTextFocus && cpt.problem && isWorkspaceTrusted && !inOutput"
+      },
+      {
+        "key": "f6",
+        "command": "cpt.run",
+        "when": "editorTextFocus && cpt.problem && isWorkspaceTrusted && !inOutput"
+      },
+      {
+        "key": "f6",
+        "command": "cpt.rerun",
+        "when": "focusedView == workbench.panel.output && view.workbench.panel.output.visible && activeOutputChannel =~ /^extension-output-local\\.cpt-#[0-9]+-CPT\\sDiagnostics$/i && isWorkspaceTrusted"
+      },
+      {
+        "key": "ctrl+alt+enter",
+        "command": "cpt.rerun",
+        "when": "focusedView == workbench.panel.output && view.workbench.panel.output.visible && activeOutputChannel =~ /^extension-output-local\\.cpt-#[0-9]+-CPT\\sDiagnostics$/i && isWorkspaceTrusted"
+      },
+      {
+        "key": "f7",
+        "command": "cpt.showDiagnostics",
+        "when": "editorTextFocus && cpt.problem && isWorkspaceTrusted && !inOutput"
+      },
+      {
+        "key": "f7",
+        "command": "cpt.hideDiagnostics",
+        "when": "editorTextFocus && cpt.problem && isWorkspaceTrusted && !inOutput && view.workbench.panel.output.visible && activeOutputChannel =~ /^extension-output-local\\.cpt-#[0-9]+-CPT\\sDiagnostics$/i"
+      },
+      {
+        "key": "escape",
+        "command": "cpt.closeDiagnostics",
+        "when": "focusedView == workbench.panel.output && view.workbench.panel.output.visible && activeOutputChannel =~ /^extension-output-local\\.cpt-#[0-9]+-CPT\\sDiagnostics$/i"
+      },
+      {
+        "key": "f7",
+        "command": "cpt.closeDiagnostics",
+        "when": "focusedView == workbench.panel.output && view.workbench.panel.output.visible && activeOutputChannel =~ /^extension-output-local\\.cpt-#[0-9]+-CPT\\sDiagnostics$/i"
+      }
+    ]
+  }
+}

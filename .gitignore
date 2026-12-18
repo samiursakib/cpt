@@ -1,0 +1,6 @@
+# Python bytecode and local caches
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.venv/

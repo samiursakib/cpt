@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+import argparse, os, sys, subprocess, shutil, re, tempfile, json, time
+from pathlib import Path
+root=Path(__file__).resolve().parent
+langs=dict(js='javascript',ts='typescript',go='go',py='python',rs='rust')
+editor=shutil.which('codium') or shutil.which('code')
+p=argparse.ArgumentParser(usage="""cpt (--codechef | --leetcode) LANGUAGE NAME [EDITOR]
+       cpt --misc LANGUAGE (--stdin | --function) NAME [EDITOR]
+       cpt --open [LANGUAGE] [NAME-OR-DIRECTORY] [--vscode | --nvim]
+       cpt --run [LANGUAGE] NAME-OR-DIRECTORY
+       cpt --doctor | --version | --help""",description="""Creation opens VS Code (VSCodium here) automatically.
+From cp-problems, cpt --codechef --js chef-bakes creates javascript/codechef/chef-bakes.
+Rust CodeChef and LeetCode use rust/<platform>/src/bin. Misc supports nested names.
+Open or run by name here, e.g. cpt --run --js chef-bakes. Duplicates open a picker.
+cpt --open browses all problems from cp-problems. Filter with --open --py.
+Elsewhere creation is relative to the current directory.
+Use --no-open to create only. --run never launches an editor.
+--open . reopens the current problem. Nested names like testdome/problem-1 are allowed.""",formatter_class=argparse.RawDescriptionHelpFormatter,allow_abbrev=False)
+def flags(name,options):
+    group=p.add_mutually_exclusive_group()
+    for key,desc in options.items():
+        group.add_argument('--'+key,dest=name,action='store_const',const=key,help=desc)
+flags('op',dict(codechef='standard input',leetcode='function cases',misc='requires a style',open='open existing files',run='run existing solution',doctor='show dependencies'))
+flags('lang',langs)
+flags('style',dict(stdin='raw input',function='JSON arguments, blank line between cases'))
+flags('editor',{'vscode':'default on create and open','nvim':'use Neovim','no-open':'create only'})
+p.add_argument('--version','-v',action='version',version='cpt 0.3.0')
+p.add_argument('name',nargs='?')
+a=p.parse_args()
+if a.op=='doctor' and not any((a.name,a.editor,a.lang,a.style)):
+    for cmd in ('node','go','python3','cargo','rustc','nvim','codium','code'):
+        print(cmd,shutil.which(cmd) or 'missing')
+    print('Extension installed:',(Path.home()/'.vscode-oss/extensions/local.cpt-0.1.0').is_dir())
+    sys.exit()
+if (not a.name and a.op!='open') or not a.op or a.op=='doctor': p.error('Specify an operation and a name or directory.')
+cwd=Path.cwd()
+at_root=cwd.name=='cp-problems'
+def normalize_name(value):
+    return value.lower().replace('_','-').replace(' ','-')
+def destination(lang,platform):
+    base=cwd/langs[lang]/platform
+    if lang=='rs' and platform!='misc':
+        base=base/'src/bin'
+    return base
+
+def lookup():
+    if not a.name and not at_root: p.error("Browse from cp-problems or specify a directory.")
+    direct=Path(a.name or ".")
+    if a.name and (not at_root or direct.is_absolute() or direct.is_dir()):
+        return direct.resolve()
+    name=normalize_name(a.name or "")
+    if '..' in Path(name).parts:p.error('Invalid problem name')
+    candidates=[]
+    for lang in ([a.lang] if a.lang else langs):
+        for platform in ('codechef','leetcode','misc'):
+            base=destination(lang,platform)
+            if not base.is_dir():continue
+            for folder,dirs,files in os.walk(base):
+                dirs[:]=[x for x in dirs if not x.startswith('.') and x!='target']
+                path=Path(folder)
+                if {'main.'+lang,'input.txt','output.txt'}.issubset(files) and (not name or path.name==name or str(path.relative_to(base))==name):
+                    candidates.append(path)
+    if not candidates:p.error('No matching problem. Check the name or pass a directory.')
+    if not name or len(candidates)>1:
+        from picker import choose
+        return choose(candidates,cwd,a.op,p)
+    return candidates[0]
+
+if a.op in ('run','open'):
+    if a.style or a.editor=='no-open' or (a.op=='run' and a.editor): p.error('Invalid option for this operation')
+    d=lookup()
+    matches=[d/('main.'+x) for x in langs if (d/('main.'+x)).is_file()]
+    if len(matches)!=1: p.error('Expected exactly one supported main file')
+    main=matches[0]
+    ext=main.suffix[1:]
+    if a.lang and a.lang!=ext:p.error('Language does not match this problem.')
+    for f in ('input.txt','output.txt'):
+        if not (d/f).is_file() or (d/f).is_symlink(): p.error('Missing or unsafe '+f)
+else:
+    if not a.lang or (a.op=='misc')!=bool(a.style): p.error('Language required. Specify style only for --misc.')
+    name=normalize_name(a.name)
+    if any(not re.fullmatch('[a-z0-9][a-z0-9-]*',s) for s in name.split('/')) or not Path(name).resolve().is_relative_to(Path.cwd()): p.error('Invalid relative name')
+    base=destination(a.lang,a.op) if at_root else cwd
+    d=(base/name).resolve()
+    if not d.is_relative_to(cwd) or not d.is_relative_to(base.resolve()):p.error('Unsafe destination')
+    ext=a.lang
+    main=d/('main.'+ext)
+    style=a.style or ('stdin' if a.op=='codechef' else 'function')
+    template=(root/'templates'/(style+'.'+ext)).read_text()
+    if d.exists(): p.error('Already exists. Use --open.')
+    d.mkdir(parents=True)
+    main.write_text(template)
+    for f in ('input.txt','output.txt'): (d/f).touch()
+    print('Created',d,flush=True)
+    if a.editor=='no-open': sys.exit()
+if a.op=='run':
+    from cases import normalize
+    os.chdir(d)
+    function='CPT JSON' in main.read_text().split('\n',1)[0]
+    legacy=ext=='rs' and all(t in main.read_text() for t in ('file!()', 'input.txt', 'output.txt'))
+    try:
+        data=normalize(Path('input.txt').read_text()) if function else None
+    except ValueError as e: sys.exit(str(e))
+    with tempfile.TemporaryDirectory() as tmp:
+        cmd={'js':['node',main],'ts':['node','--experimental-strip-types',main],'py':['python3',main],'go':['go','run',main]}.get(ext)
+        if legacy:
+            work=Path(tmp)
+            shutil.copyfile(main,work/'main.rs')
+            shutil.copyfile('input.txt',work/'input.txt')
+            cmd=[work/'main']
+            code=subprocess.call(['rustc','--edition=2021','main.rs','-o',cmd[0]],cwd=work)
+            if code:sys.exit(code)
+        elif ext=='rs':
+            manifest=next((x/'Cargo.toml' for x in d.parents if (x/'Cargo.toml').exists()),None)
+            if function and main.read_text().startswith('// CPT JSON offline'):
+                from cases import rust_input
+                data=rust_input(data)
+                cmd=[tmp+'/main']
+                subprocess.run(['rustc','--edition=2021',main,'-o',cmd[0]],check=True)
+            elif function:
+                build=Path(tmp)
+                (build/'Cargo.toml').write_text('[package]\nname="cpt_local"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nserde_json="1"\n')
+                (build/'src').mkdir()
+                shutil.copy(main,build/'src/main.rs')
+                cmd=['cargo','run','--quiet','--manifest-path',build/'Cargo.toml','--target-dir',str(Path.home()/'.cache/cpt/rust')]
+            elif manifest and d.parent==manifest.parent/'src/bin':
+                cmd=['cargo','run','--quiet','--manifest-path',manifest,'--bin',d.name]
+            else:
+                cmd=[tmp+'/main']
+                subprocess.run(['rustc','--edition=2021',main,'-o',cmd[0]],check=True)
+        result=Path(tmp)/'stdout.txt'
+        with open('input.txt','rb') as i,result.open('wb') as o:
+            with tempfile.TemporaryFile() as normalized:
+                if function:
+                    normalized.write(data)
+                    normalized.seek(0)
+                with subprocess.Popen(cmd,cwd=tmp if legacy else d,stdin=normalized if function else i,stdout=o,stderr=subprocess.PIPE) as child:
+                    while chunk:=child.stderr.read1(8192):
+                        sys.stderr.buffer.write(chunk)
+                        sys.stderr.buffer.flush()
+                    status=child.wait()
+        if status:sys.exit(status)
+        if legacy:
+            if result.stat().st_size:sys.stderr.buffer.write(result.read_bytes())
+            result=Path(tmp)/'output.txt'
+            if not result.is_file():sys.exit('Rust program did not produce output. Previous output preserved.')
+        with tempfile.TemporaryDirectory(dir=d) as staging:
+            new=Path(staging)/'output.txt'
+            shutil.copyfile(result,new)
+            shutil.copymode('output.txt',new)
+            os.replace(new,'output.txt')
+        sys.exit(0)
+if a.editor=='nvim':
+    os.execvp('nvim',['nvim',str(main),'-c','luafile '+str(root/'layout.lua').replace(' ','\\ ')])
+if not editor: sys.exit('Install codium or code, or use --open with --nvim')
+state=Path.home()/'.local/share/cpt/state'
+state.mkdir(parents=True,exist_ok=True)
+import hashlib
+(state/hashlib.sha256(str(main).encode()).hexdigest()).write_text(str(time.time()))
+workspace=next((x for x in d.parents if x.name=='cp-problems'),d)
+sys.exit(subprocess.call([editor,'--reuse-window',workspace,main]))
